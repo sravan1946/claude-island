@@ -530,6 +530,9 @@ ShellRoot {
                 ? root.cfg.panelWidth
                 : Math.round(Math.max(400, Math.min(680, (screen ? screen.width : 1280) * 0.36)))
             readonly property int barMinW: Math.round(panelW * 0.33)
+            // What the session rows may take: the window, less the hitbox's
+            // margin (12), the panel's padding (20) and the limits/settings foot.
+            readonly property int rowsCap: Math.max(120, height - 32 - foot.implicitHeight)
             readonly property int barW: Math.max(
                 barMinW,
                 root.sessions.length * root.laneW
@@ -887,375 +890,454 @@ ShellRoot {
                               topMargin: 11; leftMargin: 0; rightMargin: 0 }
                     spacing: 0
 
-                    Repeater {
-                        model: lanes
-                        delegate: ColumnLayout {
-                            id: row
-                            required property var sess
-                            required property int index
-                            readonly property var pend: sess.pending
-                            readonly property string st: sess.status || "idle"
-                            // Set on click so the row can acknowledge the answer.
-                            // The feed removes the request about 250ms later, which
-                            // is just enough for the confirmation to land.
-                            property string decided: ""
-                            // ...and then it has to be forgotten. The row is no
-                            // longer thrown away and rebuilt on every feed line, so
-                            // nothing else clears this: one answered request left
-                            // the next one on that session showing an answer it
-                            // never got, with both buttons dead.
-                            readonly property string pendId: pend ? pend.id : ""
-                            onPendIdChanged: decided = ""
-                            Layout.fillWidth: true
-                            spacing: 0
+                    // The rows scroll inside whatever the window leaves them.
+                    // The panel grew without bound and the window is a fixed
+                    // height, so a fifth session pushed the first one off the
+                    // top with nothing to say it was there -- and the one cut
+                    // off could be the one asking.
+                    Item {
+                        id: rowsBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(rowsCol.implicitHeight, win.rowsCap)
 
-                            // One orchestrated reveal: rows come up in sequence
-                            // rather than the whole panel arriving at once, which
-                            // gives the eye an order to read them in. A row on its
-                            // way out of the model reports index -1, and a pause of
-                            // -45ms is a warning per frame, so the place in the
-                            // queue is floored rather than read raw.
-                            readonly property int place: Math.max(0, index)
-                            opacity: win.expanded ? 1 : 0
-                            Behavior on opacity {
-                                SequentialAnimation {
-                                    PauseAnimation { duration: row.place * 45 }
-                                    NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                        Flickable {
+                            id: flick
+                            anchors.fill: parent
+                            contentWidth: width
+                            contentHeight: rowsCol.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            flickableDirection: Flickable.VerticalFlick
+
+                            // Asking rows not wholly in view, by side. A row
+                            // half in view counts as out: its buttons are the
+                            // half you cannot see.
+                            readonly property var offWaiting: {
+                                let up = 0, down = 0;
+                                for (let i = 0; i < rowsRep.count; i++) {
+                                    const r = rowsRep.itemAt(i);
+                                    if (!r || !r.pend) continue;
+                                    if (r.y < contentY - 1) up++;
+                                    else if (r.y + r.height > contentY + height + 1) down++;
                                 }
-                            }
-                            transform: Translate {
-                                y: win.expanded ? 0 : (root.atTop ? -7 : 7)
-                                Behavior on y {
-                                    SequentialAnimation {
-                                        PauseAnimation { duration: row.place * 45 }
-                                        NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
-                                    }
-                                }
+                                return { up: up, down: down };
                             }
 
-                            Rectangle {
-                                visible: index > 0
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                Layout.leftMargin: 14
-                                Layout.rightMargin: 14
-                                Layout.topMargin: 3
-                                Layout.bottomMargin: 3
-                                color: root.edge
+                            NumberAnimation on contentY {
+                                id: scrollAnim
+                                running: false
+                                duration: 260
+                                easing.type: Easing.OutCubic
+                            }
+                            function reveal(r) {
+                                if (!r) return;
+                                const want = r.y < contentY ? r.y : r.y + r.height - height;
+                                scrollAnim.to = Math.max(0, Math.min(contentHeight - height, want));
+                                scrollAnim.restart();
+                            }
+                            // The nearest asking row out of view on that side.
+                            function revealWaiting(dir) {
+                                let hit = null;
+                                for (let i = 0; i < rowsRep.count; i++) {
+                                    const r = rowsRep.itemAt(i);
+                                    if (!r || !r.pend) continue;
+                                    if (dir < 0 && r.y < contentY - 1) hit = r;
+                                    if (dir > 0 && r.y + r.height > contentY + height + 1) { hit = r; break; }
+                                }
+                                reveal(hit);
                             }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: rowCol.implicitHeight + 18
-                                // Only the blocked session gets a ground, and it
-                                // is warm rather than a neutral lift -- the same
-                                // rationed hue as the lane, so the row that wants
-                                // you is the one warm thing on the panel.
-                                // On a click it takes the answer's colour for a
-                                // moment: you should see the decision land, not
-                                // just watch the row disappear a beat later.
-                                color: {
-                                    if (row.decided === "allow")
-                                        return Qt.rgba(root.yes.r, root.yes.g, root.yes.b, 0.22);
-                                    if (row.decided === "deny")
-                                        return Qt.rgba(root.no.r, root.no.g, root.no.b, 0.22);
-                                    if (pend)
-                                        return Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b, 0.09);
-                                    // A lift rather than a tint: the row you are
-                                    // about to click should stand out without
-                                    // borrowing a colour that already means
-                                    // something on this panel.
-                                    return rowMa.containsMouse ? Qt.rgba(1, 1, 1, 0.045)
-                                                               : "transparent";
-                                }
-                                Behavior on color { ColorAnimation { duration: 130 } }
+                            // A new request scrolls itself into view. Deferred a
+                            // beat: the row grows its buttons in the same tick,
+                            // and revealing the old height leaves them cut off.
+                            property Item toReveal: null
+                            Timer {
+                                id: revealTimer
+                                interval: 60
+                                onTriggered: { flick.reveal(flick.toReveal); flick.toReveal = null; }
+                            }
 
-                                // The row's own lane colour, on the edge the bar
-                                // would be on -- so a row under the cursor is tied
-                                // back to the lane it came from.
-                                Rectangle {
-                                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-                                    width: 2
-                                    color: root.statusTone(row.st)
-                                    opacity: rowMa.containsMouse ? 1 : 0
-                                    Behavior on opacity { NumberAnimation { duration: 140 } }
-                                    Behavior on color { ColorAnimation { duration: 280 } }
-                                }
+                            ColumnLayout {
+                                id: rowsCol
+                                width: flick.width
+                                spacing: 0
 
-                                // Declared before the content so it sits underneath
-                                // it: the buttons and the reason box take their own
-                                // clicks, and everything else falls through to here.
-                                MouseArea {
-                                    id: rowMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    onContainsMouseChanged: {
-                                        if (containsMouse) {
-                                            win.hold(rowMa);
-                                            win.hint = row.sess.pid
-                                                ? "Click to focus " + root.tilde(row.sess.cwd)
-                                                : root.tilde(row.sess.cwd);
-                                            return;
+                                Repeater {
+                                    id: rowsRep
+                                    model: lanes
+                                    delegate: ColumnLayout {
+                                        id: row
+                                        required property var sess
+                                        required property int index
+                                        readonly property var pend: sess.pending
+                                        readonly property string st: sess.status || "idle"
+                                        // Set on click so the row can acknowledge the answer.
+                                        // The feed removes the request about 250ms later, which
+                                        // is just enough for the confirmation to land.
+                                        property string decided: ""
+                                        // ...and then it has to be forgotten. The row is no
+                                        // longer thrown away and rebuilt on every feed line, so
+                                        // nothing else clears this: one answered request left
+                                        // the next one on that session showing an answer it
+                                        // never got, with both buttons dead.
+                                        readonly property string pendId: pend ? pend.id : ""
+                                        onPendIdChanged: {
+                                            decided = "";
+                                            if (pendId) { flick.toReveal = row; revealTimer.restart(); }
                                         }
-                                        win.release(rowMa);
-                                        // Only clear what is still ours: moving to
-                                        // the next row sets the new hint first.
-                                        if (win.hint.indexOf(root.tilde(row.sess.cwd)) >= 0)
-                                            win.hint = "";
-                                    }
-                                    // A session ending takes its row with it, pointer
-                                    // or no pointer, and a destroyed area sends no
-                                    // exit -- so give the claim back here.
-                                    Component.onDestruction: win.release(rowMa)
-                                    onClicked: function (m) {
-                                        if (m.button === Qt.RightButton)
-                                            root.settingsOpen = true;
-                                        else
-                                            root.focusSession(row.sess.pid);
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    id: rowCol
-                                    anchors { left: parent.left; right: parent.right; top: parent.top
-                                              leftMargin: 14; rightMargin: 14; topMargin: 9 }
-                                    spacing: 3
-
-                                    // Title and location belong together -- which
-                                    // project this is answers "whose session?"
-                                    // faster than the name alone.
-                                    RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 8
-                                        Text {
-                                            text: sess.title
-                                            color: root.bright
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
-                                            font { family: root.sans; pixelSize: 13; weight: Font.DemiBold }
-                                        }
-                                        Text {
-                                            text: sess.dir
-                                            color: root.muted
-                                            font { family: root.mono; pixelSize: 10 }
-                                        }
-                                    }
+                                        spacing: 0
 
-                                    // One timer per line, and the live one carries
-                                    // the status it belongs to. Two bare durations
-                                    // side by side told you nothing about either.
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8
-                                        Text {
-                                            // A waiting with no request behind it is
-                                            // Claude Code prompting in its own
-                                            // terminal -- the island was told it is
-                                            // happening but has nothing to answer
-                                            // with, and showing a bare "waiting"
-                                            // with no buttons reads as a dead alert.
-                                            text: pend ? ("wants " + pend.tool)
-                                                       : (st === "waiting" ? "waiting in terminal" : st)
-                                            color: root.statusInk(st)
-                                            Behavior on color { ColorAnimation { duration: 280 } }
-                                            font { family: root.mono; pixelSize: 10
-                                                   weight: root.statusBusy(st) ? Font.Medium : Font.Normal }
+                                        // One orchestrated reveal: rows come up in sequence
+                                        // rather than the whole panel arriving at once, which
+                                        // gives the eye an order to read them in. A row on its
+                                        // way out of the model reports index -1, and a pause of
+                                        // -45ms is a warning per frame, so the place in the
+                                        // queue is floored rather than read raw.
+                                        readonly property int place: Math.max(0, index)
+                                        opacity: win.expanded ? 1 : 0
+                                        Behavior on opacity {
+                                            SequentialAnimation {
+                                                PauseAnimation { duration: row.place * 45 }
+                                                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                                            }
                                         }
-                                        Text {
-                                            text: root.elapsed(sess.since)
-                                            color: root.statusBusy(st) ? root.text : root.muted
-                                            font { family: root.mono; pixelSize: 10 }
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                        Text {
-                                            visible: sess.pmode !== ""
-                                            text: sess.pmode
-                                            color: sess.pmode === "bypassPermissions" ? root.no : root.muted
-                                            font { family: root.mono; pixelSize: 9 }
-                                        }
-                                        // A session that has fanned out is doing
-                                        // more than its own status suggests, and
-                                        // that is worth seeing before you judge how
-                                        // long it has been busy.
-                                        Text {
-                                            visible: sess.agents > 0
-                                            text: sess.agents + (sess.agents === 1 ? " agent" : " agents")
-                                            color: root.flow
-                                            font { family: root.mono; pixelSize: 9 }
-                                        }
-                                        Text {
-                                            visible: sess.model !== ""
-                                            text: root.shortModel(sess.model)
-                                            color: root.muted
-                                            font { family: root.mono; pixelSize: 9 }
-                                        }
-                                        Text {
-                                            visible: sess.turn_ms > 0 && !pend
-                                            text: "last turn " + root.shortMs(sess.turn_ms)
-                                            color: root.muted
-                                            font { family: root.mono; pixelSize: 9 }
-                                        }
-                                    }
-
-                                    Text {
-                                        visible: !pend && sess.last !== ""
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 4
-                                        text: sess.last
-                                        // Light rather than dim: the prompt is the
-                                        // one line you actually read, so it keeps
-                                        // its contrast and gives up weight instead.
-                                        color: root.text
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 2
-                                        elide: Text.ElideRight
-                                        font { family: root.sans; pixelSize: 11; weight: Font.Light }
-                                    }
-
-                                    Text {
-                                        visible: !!pend
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 4
-                                        text: pend ? pend.body : ""
-                                        color: root.text
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 4
-                                        elide: Text.ElideRight
-                                        font { family: root.mono; pixelSize: 11 }
-                                    }
-
-                                    Text {
-                                        // Says where the answer has to go, so you are
-                                        // not hunting the panel for a button.
-                                        visible: !pend && st === "waiting"
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 3
-                                        text: "Answer it in the terminal — this prompt did not come through the island."
-                                        color: root.signal_
-                                        wrapMode: Text.Wrap
-                                        font { family: root.sans; pixelSize: 11 }
-                                    }
-
-                                    // Optional note back to Claude. On a deny this
-                                    // is the useful half -- "not on prod, use the
-                                    // stage profile" tells it what to do instead,
-                                    // where a bare refusal just makes it guess.
-                                    Rectangle {
-                                        visible: !!pend
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 7
-                                        implicitHeight: 27
-                                        radius: 6
-                                        color: Qt.rgba(0, 0, 0, 0.22)
-                                        border.width: 1
-                                        border.color: why.activeFocus
-                                            ? Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b, 0.55)
-                                            : root.edge
-                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-
-                                        TextInput {
-                                            id: why
-                                            anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
-                                            verticalAlignment: TextInput.AlignVCenter
-                                            color: root.text
-                                            selectionColor: Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b, 0.35)
-                                            selectedTextColor: root.bright
-                                            selectByMouse: true
-                                            clip: true
-                                            maximumLength: 400
-                                            font { family: root.sans; pixelSize: 11 }
-                                            // Deliberately does nothing on Enter.
-                                            // Two buttons means Enter has no
-                                            // unambiguous target, and guessing one
-                                            // is how a keystroke becomes an approval.
-                                            Keys.onEscapePressed: focus = false
-                                        }
-                                        Text {
-                                            anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
-                                            verticalAlignment: Text.AlignVCenter
-                                            visible: why.text === "" && !why.activeFocus
-                                            text: "Reason (optional) — sent back to Claude"
-                                            color: root.muted
-                                            font { family: root.sans; pixelSize: 11 }
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.IBeamCursor
-                                            acceptedButtons: Qt.LeftButton
-                                            onClicked: function (m) { why.forceActiveFocus(); }
-                                            z: -1
-                                        }
-                                    }
-
-                                    RowLayout {
-                                        visible: !!pend
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 6
-                                        spacing: 8
-                                        Text {
-                                            text: root.tilde(sess.cwd)
-                                            color: root.muted
-                                            elide: Text.ElideLeft
-                                            Layout.fillWidth: true
-                                            font { family: root.mono; pixelSize: 9 }
-                                        }
-                                        Repeater {
-                                            model: [
-                                                { label: "Deny",  answer: "deny",  col: root.no },
-                                                { label: "Allow", answer: "allow", col: root.yes }
-                                            ]
-                                            delegate: Rectangle {
-                                                id: btn
-                                                required property var modelData
-                                                readonly property bool chosen: row.decided === modelData.answer
-                                                readonly property bool dropped: row.decided !== "" && !chosen
-                                                radius: 6
-                                                implicitWidth: bt.implicitWidth + 24
-                                                implicitHeight: 25
-                                                color: Qt.rgba(modelData.col.r, modelData.col.g, modelData.col.b,
-                                                               chosen ? 0.9 : (bma.containsMouse ? 0.22 : 0.10))
-                                                border.width: 1
-                                                border.color: Qt.rgba(modelData.col.r, modelData.col.g, modelData.col.b,
-                                                                      chosen ? 1.0 : (bma.containsMouse ? 0.7 : 0.35))
-                                                // The button not taken steps back
-                                                // rather than vanishing, so the one
-                                                // you picked is unambiguous.
-                                                opacity: dropped ? 0.25 : 1
-                                                scale: chosen ? 1.06 : (bma.containsMouse ? 1.03 : 1.0)
-                                                Behavior on color        { ColorAnimation  { duration: 120 } }
-                                                Behavior on border.color { ColorAnimation  { duration: 120 } }
-                                                Behavior on opacity      { NumberAnimation { duration: 120 } }
-                                                Behavior on scale {
-                                                    NumberAnimation { duration: 150; easing.type: Easing.OutBack
-                                                                      easing.overshoot: 2.5 }
+                                        transform: Translate {
+                                            y: win.expanded ? 0 : (root.atTop ? -7 : 7)
+                                            Behavior on y {
+                                                SequentialAnimation {
+                                                    PauseAnimation { duration: row.place * 45 }
+                                                    NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
                                                 }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: index > 0
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 1
+                                            Layout.leftMargin: 14
+                                            Layout.rightMargin: 14
+                                            Layout.topMargin: 3
+                                            Layout.bottomMargin: 3
+                                            color: root.edge
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            implicitHeight: rowCol.implicitHeight + 18
+                                            // Only the blocked session gets a ground, and it
+                                            // is warm rather than a neutral lift -- the same
+                                            // rationed hue as the lane, so the row that wants
+                                            // you is the one warm thing on the panel.
+                                            // On a click it takes the answer's colour for a
+                                            // moment: you should see the decision land, not
+                                            // just watch the row disappear a beat later.
+                                            color: {
+                                                if (row.decided === "allow")
+                                                    return Qt.rgba(root.yes.r, root.yes.g, root.yes.b, 0.22);
+                                                if (row.decided === "deny")
+                                                    return Qt.rgba(root.no.r, root.no.g, root.no.b, 0.22);
+                                                if (pend)
+                                                    return Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b, 0.09);
+                                                // A lift rather than a tint: the row you are
+                                                // about to click should stand out without
+                                                // borrowing a colour that already means
+                                                // something on this panel.
+                                                return rowMa.containsMouse ? Qt.rgba(1, 1, 1, 0.045)
+                                                                           : "transparent";
+                                            }
+                                            Behavior on color { ColorAnimation { duration: 130 } }
+
+                                            // The row's own lane colour, on the edge the bar
+                                            // would be on -- so a row under the cursor is tied
+                                            // back to the lane it came from.
+                                            Rectangle {
+                                                anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                                                width: 2
+                                                color: root.statusTone(row.st)
+                                                opacity: rowMa.containsMouse ? 1 : 0
+                                                Behavior on opacity { NumberAnimation { duration: 140 } }
+                                                Behavior on color { ColorAnimation { duration: 280 } }
+                                            }
+
+                                            // Declared before the content so it sits underneath
+                                            // it: the buttons and the reason box take their own
+                                            // clicks, and everything else falls through to here.
+                                            MouseArea {
+                                                id: rowMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                onContainsMouseChanged: {
+                                                    if (containsMouse) {
+                                                        win.hold(rowMa);
+                                                        win.hint = row.sess.pid
+                                                            ? "Click to focus " + root.tilde(row.sess.cwd)
+                                                            : root.tilde(row.sess.cwd);
+                                                        return;
+                                                    }
+                                                    win.release(rowMa);
+                                                    // Only clear what is still ours: moving to
+                                                    // the next row sets the new hint first.
+                                                    if (win.hint.indexOf(root.tilde(row.sess.cwd)) >= 0)
+                                                        win.hint = "";
+                                                }
+                                                // A session ending takes its row with it, pointer
+                                                // or no pointer, and a destroyed area sends no
+                                                // exit -- so give the claim back here.
+                                                Component.onDestruction: win.release(rowMa)
+                                                onClicked: function (m) {
+                                                    if (m.button === Qt.RightButton)
+                                                        root.settingsOpen = true;
+                                                    else
+                                                        root.focusSession(row.sess.pid);
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                id: rowCol
+                                                anchors { left: parent.left; right: parent.right; top: parent.top
+                                                          leftMargin: 14; rightMargin: 14; topMargin: 9 }
+                                                spacing: 3
+
+                                                // Title and location belong together -- which
+                                                // project this is answers "whose session?"
+                                                // faster than the name alone.
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+                                                    Text {
+                                                        text: sess.title
+                                                        color: root.bright
+                                                        elide: Text.ElideRight
+                                                        Layout.fillWidth: true
+                                                        font { family: root.sans; pixelSize: 13; weight: Font.DemiBold }
+                                                    }
+                                                    Text {
+                                                        text: sess.dir
+                                                        color: root.muted
+                                                        font { family: root.mono; pixelSize: 10 }
+                                                    }
+                                                }
+
+                                                // One timer per line, and the live one carries
+                                                // the status it belongs to. Two bare durations
+                                                // side by side told you nothing about either.
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+                                                    Text {
+                                                        // A waiting with no request behind it is
+                                                        // Claude Code prompting in its own
+                                                        // terminal -- the island was told it is
+                                                        // happening but has nothing to answer
+                                                        // with, and showing a bare "waiting"
+                                                        // with no buttons reads as a dead alert.
+                                                        text: pend ? ("wants " + pend.tool)
+                                                                   : (st === "waiting" ? "waiting in terminal" : st)
+                                                        color: root.statusInk(st)
+                                                        Behavior on color { ColorAnimation { duration: 280 } }
+                                                        font { family: root.mono; pixelSize: 10
+                                                               weight: root.statusBusy(st) ? Font.Medium : Font.Normal }
+                                                    }
+                                                    Text {
+                                                        text: root.elapsed(sess.since)
+                                                        color: root.statusBusy(st) ? root.text : root.muted
+                                                        font { family: root.mono; pixelSize: 10 }
+                                                    }
+                                                    Item { Layout.fillWidth: true }
+                                                    Text {
+                                                        visible: sess.pmode !== ""
+                                                        text: sess.pmode
+                                                        color: sess.pmode === "bypassPermissions" ? root.no : root.muted
+                                                        font { family: root.mono; pixelSize: 9 }
+                                                    }
+                                                    // A session that has fanned out is doing
+                                                    // more than its own status suggests, and
+                                                    // that is worth seeing before you judge how
+                                                    // long it has been busy.
+                                                    Text {
+                                                        visible: sess.agents > 0
+                                                        text: sess.agents + (sess.agents === 1 ? " agent" : " agents")
+                                                        color: root.flow
+                                                        font { family: root.mono; pixelSize: 9 }
+                                                    }
+                                                    Text {
+                                                        visible: sess.model !== ""
+                                                        text: root.shortModel(sess.model)
+                                                        color: root.muted
+                                                        font { family: root.mono; pixelSize: 9 }
+                                                    }
+                                                    Text {
+                                                        visible: sess.turn_ms > 0 && !pend
+                                                        text: "last turn " + root.shortMs(sess.turn_ms)
+                                                        color: root.muted
+                                                        font { family: root.mono; pixelSize: 9 }
+                                                    }
+                                                }
+
                                                 Text {
-                                                    id: bt
-                                                    anchors.centerIn: parent
-                                                    text: modelData.label
-                                                    // Fills solid on the answer, so
-                                                    // the label flips to read against
-                                                    // it rather than disappearing.
-                                                    color: btn.chosen ? root.ink : modelData.col
-                                                    Behavior on color { ColorAnimation { duration: 120 } }
-                                                    font { family: root.sans; pixelSize: 12; weight: Font.DemiBold }
+                                                    visible: !pend && sess.last !== ""
+                                                    Layout.fillWidth: true
+                                                    Layout.topMargin: 4
+                                                    text: sess.last
+                                                    // Light rather than dim: the prompt is the
+                                                    // one line you actually read, so it keeps
+                                                    // its contrast and gives up weight instead.
+                                                    color: root.text
+                                                    wrapMode: Text.Wrap
+                                                    maximumLineCount: 2
+                                                    elide: Text.ElideRight
+                                                    font { family: root.sans; pixelSize: 11; weight: Font.Light }
                                                 }
-                                                MouseArea {
-                                                    id: bma
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    enabled: row.decided === ""
-                                                    // Answering disables this area
-                                                    // and then the feed deletes it,
-                                                    // both with the pointer on top.
-                                                    onContainsMouseChanged: containsMouse ? win.hold(bma) : win.release(bma)
-                                                    Component.onDestruction: win.release(bma)
-                                                    onClicked: {
-                                                        row.decided = modelData.answer;
-                                                        root.decide(pend.id, modelData.answer, why.text);
+
+                                                Text {
+                                                    visible: !!pend
+                                                    Layout.fillWidth: true
+                                                    Layout.topMargin: 4
+                                                    text: pend ? pend.body : ""
+                                                    color: root.text
+                                                    wrapMode: Text.Wrap
+                                                    maximumLineCount: 4
+                                                    elide: Text.ElideRight
+                                                    font { family: root.mono; pixelSize: 11 }
+                                                }
+
+                                                Text {
+                                                    // Says where the answer has to go, so you are
+                                                    // not hunting the panel for a button.
+                                                    visible: !pend && st === "waiting"
+                                                    Layout.fillWidth: true
+                                                    Layout.topMargin: 3
+                                                    text: "Answer it in the terminal — this prompt did not come through the island."
+                                                    color: root.signal_
+                                                    wrapMode: Text.Wrap
+                                                    font { family: root.sans; pixelSize: 11 }
+                                                }
+
+                                                // Optional note back to Claude. On a deny this
+                                                // is the useful half -- "not on prod, use the
+                                                // stage profile" tells it what to do instead,
+                                                // where a bare refusal just makes it guess.
+                                                Rectangle {
+                                                    visible: !!pend
+                                                    Layout.fillWidth: true
+                                                    Layout.topMargin: 7
+                                                    implicitHeight: 27
+                                                    radius: 6
+                                                    color: Qt.rgba(0, 0, 0, 0.22)
+                                                    border.width: 1
+                                                    border.color: why.activeFocus
+                                                        ? Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b, 0.55)
+                                                        : root.edge
+                                                    Behavior on border.color { ColorAnimation { duration: 120 } }
+
+                                                    TextInput {
+                                                        id: why
+                                                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                                                        verticalAlignment: TextInput.AlignVCenter
+                                                        color: root.text
+                                                        selectionColor: Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b, 0.35)
+                                                        selectedTextColor: root.bright
+                                                        selectByMouse: true
+                                                        clip: true
+                                                        maximumLength: 400
+                                                        font { family: root.sans; pixelSize: 11 }
+                                                        // Deliberately does nothing on Enter.
+                                                        // Two buttons means Enter has no
+                                                        // unambiguous target, and guessing one
+                                                        // is how a keystroke becomes an approval.
+                                                        Keys.onEscapePressed: focus = false
+                                                    }
+                                                    Text {
+                                                        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                                                        verticalAlignment: Text.AlignVCenter
+                                                        visible: why.text === "" && !why.activeFocus
+                                                        text: "Reason (optional) — sent back to Claude"
+                                                        color: root.muted
+                                                        font { family: root.sans; pixelSize: 11 }
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        cursorShape: Qt.IBeamCursor
+                                                        acceptedButtons: Qt.LeftButton
+                                                        onClicked: function (m) { why.forceActiveFocus(); }
+                                                        z: -1
+                                                    }
+                                                }
+
+                                                RowLayout {
+                                                    visible: !!pend
+                                                    Layout.fillWidth: true
+                                                    Layout.topMargin: 6
+                                                    spacing: 8
+                                                    Text {
+                                                        text: root.tilde(sess.cwd)
+                                                        color: root.muted
+                                                        elide: Text.ElideLeft
+                                                        Layout.fillWidth: true
+                                                        font { family: root.mono; pixelSize: 9 }
+                                                    }
+                                                    Repeater {
+                                                        model: [
+                                                            { label: "Deny",  answer: "deny",  col: root.no },
+                                                            { label: "Allow", answer: "allow", col: root.yes }
+                                                        ]
+                                                        delegate: Rectangle {
+                                                            id: btn
+                                                            required property var modelData
+                                                            readonly property bool chosen: row.decided === modelData.answer
+                                                            readonly property bool dropped: row.decided !== "" && !chosen
+                                                            radius: 6
+                                                            implicitWidth: bt.implicitWidth + 24
+                                                            implicitHeight: 25
+                                                            color: Qt.rgba(modelData.col.r, modelData.col.g, modelData.col.b,
+                                                                           chosen ? 0.9 : (bma.containsMouse ? 0.22 : 0.10))
+                                                            border.width: 1
+                                                            border.color: Qt.rgba(modelData.col.r, modelData.col.g, modelData.col.b,
+                                                                                  chosen ? 1.0 : (bma.containsMouse ? 0.7 : 0.35))
+                                                            // The button not taken steps back
+                                                            // rather than vanishing, so the one
+                                                            // you picked is unambiguous.
+                                                            opacity: dropped ? 0.25 : 1
+                                                            scale: chosen ? 1.06 : (bma.containsMouse ? 1.03 : 1.0)
+                                                            Behavior on color        { ColorAnimation  { duration: 120 } }
+                                                            Behavior on border.color { ColorAnimation  { duration: 120 } }
+                                                            Behavior on opacity      { NumberAnimation { duration: 120 } }
+                                                            Behavior on scale {
+                                                                NumberAnimation { duration: 150; easing.type: Easing.OutBack
+                                                                                  easing.overshoot: 2.5 }
+                                                            }
+                                                            Text {
+                                                                id: bt
+                                                                anchors.centerIn: parent
+                                                                text: modelData.label
+                                                                // Fills solid on the answer, so
+                                                                // the label flips to read against
+                                                                // it rather than disappearing.
+                                                                color: btn.chosen ? root.ink : modelData.col
+                                                                Behavior on color { ColorAnimation { duration: 120 } }
+                                                                font { family: root.sans; pixelSize: 12; weight: Font.DemiBold }
+                                                            }
+                                                            MouseArea {
+                                                                id: bma
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                enabled: row.decided === ""
+                                                                // Answering disables this area
+                                                                // and then the feed deletes it,
+                                                                // both with the pointer on top.
+                                                                onContainsMouseChanged: containsMouse ? win.hold(bma) : win.release(bma)
+                                                                Component.onDestruction: win.release(bma)
+                                                                onClicked: {
+                                                                    row.decided = modelData.answer;
+                                                                    root.decide(pend.id, modelData.answer, why.text);
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1264,89 +1346,133 @@ ShellRoot {
                                 }
                             }
                         }
-                    }
 
-                    // ------------------------------------------------- limits
-                    Rectangle {
-                        visible: !!root.usage
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 1
-                        Layout.leftMargin: 14
-                        Layout.rightMargin: 14
-                        Layout.topMargin: 8
-                        color: root.edge
-                    }
-
-                    RowLayout {
-                        visible: !!root.usage
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 14
-                        Layout.rightMargin: 14
-                        Layout.topMargin: 9
-                        Layout.bottomMargin: 1
-                        spacing: 18
-
-                        LimitBar {
-                            Layout.fillWidth: true
-                            label: "5h"
-                            d: root.usage ? root.usage.session : null
+                        // Says an asking row is out of view and takes you to it.
+                        Repeater {
+                            model: [-1, 1]
+                            delegate: Rectangle {
+                                id: pill
+                                required property int modelData
+                                readonly property int n: modelData < 0 ? flick.offWaiting.up : flick.offWaiting.down
+                                visible: n > 0
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: modelData < 0 ? 4 : parent.height - height - 4
+                                z: 2
+                                radius: height / 2
+                                implicitWidth: pt.implicitWidth + 18
+                                implicitHeight: 19
+                                color: Qt.rgba(root.base.r, root.base.g, root.base.b, 0.94)
+                                border.width: 1
+                                border.color: Qt.rgba(root.signal_.r, root.signal_.g, root.signal_.b,
+                                                      pma.containsMouse ? 0.9 : 0.5)
+                                Behavior on border.color { ColorAnimation { duration: 120 } }
+                                Text {
+                                    id: pt
+                                    anchors.centerIn: parent
+                                    text: (pill.modelData < 0 ? "↑ " : "↓ ") + pill.n + " waiting"
+                                    color: root.signal_
+                                    font { family: root.mono; pixelSize: 10; weight: Font.Medium }
+                                }
+                                MouseArea {
+                                    id: pma
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onContainsMouseChanged: containsMouse ? win.hold(pma) : win.release(pma)
+                                    Component.onDestruction: win.release(pma)
+                                    onClicked: flick.revealWaiting(pill.modelData)
+                                }
+                            }
                         }
-                        LimitBar {
-                            Layout.fillWidth: true
-                            label: "7d"
-                            d: root.usage ? root.usage.week : null
-                        }
                     }
 
-                    Text {
-                        // The cache only refreshes while a session renders its status
-                        // line, so say so rather than showing stale numbers as live.
-                        readonly property double staleFor:
-                            root.usage ? root.usage.age + Math.max(0, root.clock - root.usageAt) : 0
-                        visible: !!root.usage && staleFor > 120
-                        Layout.leftMargin: 14
-                        Layout.topMargin: 4
-                        text: "limits last read " + Math.round(staleFor / 60) + "m ago"
-                        color: root.muted
-                        font { family: root.sans; pixelSize: 10 }
-                    }
-
-                    // The way in. Right-click works anywhere on the surface, but
-                    // a gesture nobody can see is a gesture nobody finds, so the
-                    // panel says so once it is open.
-                    RowLayout {
+                    ColumnLayout {
+                        id: foot
                         Layout.fillWidth: true
-                        Layout.leftMargin: 14
-                        Layout.rightMargin: 14
-                        Layout.topMargin: 9
-                        Layout.bottomMargin: 1
-                        spacing: 8
+                        spacing: 0
+
+                        // ------------------------------------------------- limits
+                        Rectangle {
+                            visible: !!root.usage
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            Layout.leftMargin: 14
+                            Layout.rightMargin: 14
+                            Layout.topMargin: 8
+                            color: root.edge
+                        }
+
+                        RowLayout {
+                            visible: !!root.usage
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 14
+                            Layout.rightMargin: 14
+                            Layout.topMargin: 9
+                            Layout.bottomMargin: 1
+                            spacing: 18
+
+                            LimitBar {
+                                Layout.fillWidth: true
+                                label: "5h"
+                                d: root.usage ? root.usage.session : null
+                            }
+                            LimitBar {
+                                Layout.fillWidth: true
+                                label: "7d"
+                                d: root.usage ? root.usage.week : null
+                            }
+                        }
 
                         Text {
-                            Layout.fillWidth: true
-                            text: win.hint
+                            // The cache only refreshes while a session renders its status
+                            // line, so say so rather than showing stale numbers as live.
+                            readonly property double staleFor:
+                                root.usage ? root.usage.age + Math.max(0, root.clock - root.usageAt) : 0
+                            visible: !!root.usage && staleFor > 120
+                            Layout.leftMargin: 14
+                            Layout.topMargin: 4
+                            text: "limits last read " + Math.round(staleFor / 60) + "m ago"
                             color: root.muted
-                            elide: Text.ElideMiddle
-                            opacity: win.hint === "" ? 0 : 1
-                            Behavior on opacity { NumberAnimation { duration: 140 } }
                             font { family: root.sans; pixelSize: 10 }
                         }
 
-                        Text {
-                            id: gear
-                            text: "settings"
-                            color: gm.containsMouse ? root.bright : root.muted
-                            Behavior on color { ColorAnimation { duration: 120 } }
-                            font { family: root.sans; pixelSize: 10
-                                   underline: gm.containsMouse }
-                            MouseArea {
-                                id: gm
-                                anchors { fill: parent; margins: -6 }
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onContainsMouseChanged: containsMouse ? win.hold(gm) : win.release(gm)
-                                Component.onDestruction: win.release(gm)
-                                onClicked: root.settingsOpen = true
+                        // The way in. Right-click works anywhere on the surface, but
+                        // a gesture nobody can see is a gesture nobody finds, so the
+                        // panel says so once it is open.
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 14
+                            Layout.rightMargin: 14
+                            Layout.topMargin: 9
+                            Layout.bottomMargin: 1
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: win.hint
+                                color: root.muted
+                                elide: Text.ElideMiddle
+                                opacity: win.hint === "" ? 0 : 1
+                                Behavior on opacity { NumberAnimation { duration: 140 } }
+                                font { family: root.sans; pixelSize: 10 }
+                            }
+
+                            Text {
+                                id: gear
+                                text: "settings"
+                                color: gm.containsMouse ? root.bright : root.muted
+                                Behavior on color { ColorAnimation { duration: 120 } }
+                                font { family: root.sans; pixelSize: 10
+                                       underline: gm.containsMouse }
+                                MouseArea {
+                                    id: gm
+                                    anchors { fill: parent; margins: -6 }
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onContainsMouseChanged: containsMouse ? win.hold(gm) : win.release(gm)
+                                    Component.onDestruction: win.release(gm)
+                                    onClicked: root.settingsOpen = true
+                                }
                             }
                         }
                     }
