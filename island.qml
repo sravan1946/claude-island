@@ -226,6 +226,7 @@ ShellRoot {
     readonly property color fault:   pal.fault   // the turn died on an API error
     readonly property color stall:   pal.stall   // parked on the usage limit
     readonly property color quiet:   pal.quiet   // idle
+    readonly property color finish:  pal.done    // finished, and you have not looked yet
     // Earned their saturation by being a two-way choice, and used nowhere else.
     readonly property color yes:     pal.yes
     readonly property color no:      pal.no
@@ -264,6 +265,7 @@ ShellRoot {
         if (st === "waiting") return signal_;
         if (st === "error")   return fault;
         if (st === "limit")   return stall;
+        if (st === "done")    return finish;
         if (st.indexOf("running") === 0 || st === "responding") return flow;
         if (st === "thinking" || st === "compacting" || st === "queued") return mull;
         return quiet;
@@ -284,7 +286,9 @@ ShellRoot {
     // answers the only two questions worth asking from across the room: is it
     // working, and does it want me. Colour says which kind of working.
     function statusRise(st) {
-        if (st === "waiting" || st === "error") return 8;
+        // done stands up with them: state.py only says done until you have
+        // looked, so a done lane is by definition one that wants a glance.
+        if (st === "waiting" || st === "error" || st === "done") return 8;
         return statusBusy(st) ? 5 : 2;
     }
     // `quiet` is tuned to sit against the near-black bar, which makes it far too
@@ -673,7 +677,10 @@ ShellRoot {
                             property color tone: root.statusTone(st)
                             Behavior on tone { ColorAnimation { duration: 280 } }
                             readonly property bool busy: root.statusBusy(st)
-                            readonly property bool asking: st === "waiting"
+                            // Carries the heartbeat. A finished turn you have not
+                            // seen beats too, in its own colour -- a flat lane is
+                            // what made "it finished" invisible in the first place.
+                            readonly property bool asking: st === "waiting" || st === "done"
                             readonly property bool working: root.statusWorking(st)
                             Layout.fillWidth: true
                             Layout.preferredWidth: root.laneW
@@ -1474,6 +1481,144 @@ ShellRoot {
                                     onClicked: root.settingsOpen = true
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- the glow
+    // A 10px lane only works if your eyes pass the bottom of the screen, so the
+    // terminal a calling session runs in is outlined too: a thin lit border in
+    // the window gap. It lasts until state.py sees that session's own tab
+    // focused -- not its window, which here holds several sessions -- so each
+    // clears separately and the ring goes out with the last tab that wanted you.
+    //
+    // The compositor draws it, through the beatglow Hyprland plugin
+    // (`hyprctl beatglow ring`). Two earlier cuts were overlays: lighting every
+    // screen edge was the whole screen shouting about one window, and a ring
+    // drawn around the window's polled box stood still while a workspace swipe
+    // slid the window away under it -- no client learns where a window is
+    // mid-animation. Without the plugin the command fails quietly and the lane
+    // and chips still say it.
+    readonly property var calling: sessions.filter(s => s.attn)
+    readonly property bool calledAny: calling.length > 0
+    function rank(st) { return st === "waiting" ? 3 : (st === "error" ? 2 : 1); }
+    // One ring per window however many of its tabs are calling, in the most
+    // demanding colour: blocked on you, then dead, then merely finished.
+    readonly property var rings: {
+        const by = {};
+        for (const s of calling) {
+            if (!s.win || s.win.full)
+                continue;
+            const r = by[s.win.addr];
+            if (!r || rank(s.status) > rank(r.status))
+                by[s.win.addr] = { status: s.status, win: s.win };
+        }
+        return Object.values(by);
+    }
+    // What the plugin was last told, address -> "r g b", so only changes go out.
+    property var ringsSent: ({})
+    onRingsChanged: {
+        const want = {};
+        for (const r of rings) {
+            const c = statusTone(r.status);
+            want[r.win.addr] = [c.r, c.g, c.b].map(v => v.toFixed(3)).join(" ");
+        }
+        const cmds = [];
+        for (const a in want)
+            if (ringsSent[a] !== want[a]) cmds.push("beatglow ring " + a + " " + want[a]);
+        for (const a in ringsSent)
+            if (!(a in want)) cmds.push("beatglow ring " + a);
+        ringsSent = want;
+        // Detached, one per change: a reused Process restarted mid-run kills
+        // the call before it, and a lost "off" is a ring that never goes out.
+        if (cmds.length)
+            Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
+    }
+    // A restart forgets what it lit; put out anything a previous run left on.
+    Component.onCompleted: Quickshell.execDetached(["hyprctl", "beatglow", "ring"])
+    function callWord(st) {
+        return st === "waiting" ? "wants you" : (st === "error" ? "failed" : "done");
+    }
+
+    Variants {
+        model: root.monitors
+        PanelWindow {
+            id: glow
+            required property var modelData
+            screen: modelData
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.namespace: "claude-island-glow"
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+            exclusionMode: ExclusionMode.Ignore
+            anchors { top: true; bottom: true; left: true; right: true }
+            color: "transparent"
+            // Just the chips now; the ring is the compositor's.
+            visible: root.calledAny
+
+            // Only the chips take the pointer; everywhere else clicks go through
+            // to whatever is underneath. A null item is an empty region.
+            mask: Region { item: chips.visible ? chips : null }
+
+            // Which session, and since when: one chip each, just off the bar.
+            // Click one to jump to its tab, which is also what clears it. Hidden
+            // while the island panel is up, since that lists them all anyway.
+            Row {
+                id: chips
+                visible: !root.hovered && !root.announcing
+                spacing: 8
+                x: Math.round((parent.width - width) / 2)
+                y: root.atTop ? root.grabH + 12 : parent.height - root.grabH - 12 - height
+
+                // A fresh array per feed line, against the rule for lanes -- and
+                // fine here: a chip holds no animation, no hover claim, nothing
+                // a rebuild could lose.
+                Repeater {
+                    model: root.calling
+                    delegate: Rectangle {
+                        id: chip
+                        required property var modelData
+                        readonly property color tone: root.statusTone(modelData.status)
+                        height: 28
+                        width: chipRow.implicitWidth + 24
+                        radius: height / 2
+                        color: Qt.rgba(root.base.r, root.base.g, root.base.b, 0.94)
+                        border.width: 1
+                        border.color: Qt.rgba(tone.r, tone.g, tone.b, chipMa.containsMouse ? 1 : 0.6)
+
+                        Row {
+                            id: chipRow
+                            anchors.centerIn: parent
+                            spacing: 8
+                            Rectangle {
+                                width: 8; height: 8; radius: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: chip.tone
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: chip.modelData.title || chip.modelData.dir
+                                width: Math.min(implicitWidth, 260)
+                                elide: Text.ElideRight
+                                color: root.bright
+                                font { family: root.sans; pixelSize: 13 }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.callWord(chip.modelData.status) + " " + root.elapsed(chip.modelData.since)
+                                color: chip.tone
+                                font { family: root.mono; pixelSize: 12 }
+                            }
+                        }
+
+                        MouseArea {
+                            id: chipMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.focusSession(chip.modelData.pid)
                         }
                     }
                 }

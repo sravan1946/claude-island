@@ -433,7 +433,8 @@ and `idle` (nothing new). That was the original bug.
 | `compacting`      | `PreCompact` |
 | `error`           | `StopFailure` — the turn died on an API error |
 | `limit`           | `Notification` / `quota_auto_resume_*` — parked on the usage limit |
-| `idle`            | `Stop`, `Notification` / `idle_prompt`, `SessionStart` |
+| `done`            | `Stop` after a turn of 20s or more (`CA_DONE_AFTER`); becomes `idle` once that session's tab has had focus |
+| `idle`            | `Stop` after a short turn, `Notification` / `idle_prompt`, `SessionStart` |
 
 `error` matters because a turn that died looks identical to a finished turn from
 the transcript — it used to read as `idle`, which is exactly the wrong thing to

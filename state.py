@@ -87,7 +87,11 @@ def status_of(info, pending, mtime, feed):
             # Only trust the feed while it is at least as current as the
             # transcript. A session whose hooks are not loaded leaves a file from
             # a previous run, which would otherwise pin it to a stale state.
-            if st != "idle" and time.time() - ts > IDLE_AFTER:
+            # The stopped states are exempt: nothing refreshes a session that is
+            # done, asking or dead, so going quiet is what they are supposed to
+            # do -- and decaying them to idle after 90s took the signal away
+            # from exactly the person who stepped out and came back.
+            if st not in ("idle", "done", "waiting", "error") and time.time() - ts > IDLE_AFTER:
                 return "idle", ts, "live"
             return st, feed.get("since", ts), "live"
     evt = info.get("evt")
@@ -108,6 +112,15 @@ def status_of(info, pending, mtime, feed):
     # prompt. Both mean the model is working -- the prompt is not sitting in a
     # queue, it is the thing being answered.
     return "thinking", ets, "transcript"
+
+
+def _ppid(pid):
+    try:
+        # stat field 4, read after the comm field so a space in comm cannot shift it
+        data = open(f"/proc/{pid}/stat").read()
+        return int(data[data.rindex(")") + 2:].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
 
 
 def load(p):
@@ -308,15 +321,6 @@ def compute():
             return [x for x in a if x]
         except OSError:
             return []
-
-
-    def _ppid(pid):
-        try:
-            # stat field 4, read after the comm field so a space in comm cannot shift it
-            data = open(f"/proc/{pid}/stat").read()
-            return int(data[data.rindex(")") + 2:].split()[1])
-        except (OSError, ValueError, IndexError):
-            return 0
 
 
     BG_MARKERS = ("bg-pty-host", "bg-spare", "daemon", "mcp")
@@ -531,6 +535,108 @@ TICK      = float(os.environ.get("CA_TICK", 0.25))
 HEARTBEAT = float(os.environ.get("CA_HEARTBEAT", 10))
 
 
+# ---- attention ----------------------------------------------------------------
+# A session that finished, asks, or died wants you until you have looked at it,
+# and looking means its own tab had focus -- not its kitty window, which holds
+# several sessions here. focused.sh already answers exactly that for approve.sh.
+# Each state is keyed by (session, status, since), so a new turn ending is a new
+# thing to look at even if the last one was seen.
+#
+# Seen marks live in memory. A restart forgets them and the glow comes back for
+# whatever is still done, which is the right way round to fail.
+ATTN = ("waiting", "error", "done")
+# How long a state must hold before it may glow. A Stop hook that sends the turn
+# back to work lands a done and a thinking a beat apart; without this the whole
+# screen edge flashed for it.
+SETTLE = float(os.environ.get("CA_ATTN_SETTLE", 2))
+FOCUS_EVERY = 1.0       # ponytail: a focused.sh fork per unseen session per second; a
+                        # Hyprland socket2 + kitty watcher if that ever shows up in top
+FOCUSED = pathlib.Path(__file__).resolve().parent / "focused.sh"
+seen, checked = set(), {}
+_wins = (0.0, {})
+
+
+def windows():
+    """Hyprland's windows by the pid that owns them, at most one query a second.
+
+    Only asked while something is calling, so at rest this costs nothing. The
+    address is all the island needs: the beatglow plugin draws the ring, and
+    tracks the window through moves and workspace swipes on its own.
+    """
+    global _wins
+    import subprocess
+    if time.time() - _wins[0] < FOCUS_EVERY:
+        return _wins[1]
+    out = {}
+    try:
+        cl = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True,
+                                       timeout=2).stdout or b"[]")
+        for c in cl:
+            if c.get("mapped", True) and not c.get("hidden"):
+                out[c["pid"]] = {"addr": c["address"], "full": bool(c.get("fullscreen"))}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    _wins = (time.time(), out)
+    return out
+
+
+def window_of(pid, wins):
+    """The window a session draws in: the nearest ancestor that owns one."""
+    for _ in range(12):
+        if pid in wins:
+            return wins[pid]
+        pid = _ppid(pid)
+        if pid <= 1:
+            return None
+    return None
+
+
+def focused(pid):
+    import subprocess
+    try:
+        return subprocess.run([str(FOCUSED), str(pid)], timeout=3,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def attend(data):
+    """A copy of the scan with `attn` set and seen dones folded back to idle.
+
+    The second value is whether anything is still unseen, which is what keeps
+    the serve loop checking focus between file changes.
+    """
+    global seen
+    now = time.time()
+    out = dict(data, sessions=[dict(s) for s in data["sessions"]])
+    keys, open_ = set(), False
+    for s in out["sessions"]:
+        s["attn"] = False
+        st = s["status"]
+        if st not in ATTN:
+            continue
+        key = (s["id"], st, s["since"])
+        keys.add(key)
+        if key not in seen and s["pid"] and now - checked.get(key, 0) >= FOCUS_EVERY:
+            checked[key] = now
+            if focused(s["pid"]):
+                seen.add(key)
+        if key in seen:
+            # A seen done is just a session at rest. A seen waiting or error
+            # keeps its lane -- it is still blocked -- and only loses the glow.
+            if st == "done":
+                s["status"] = "idle"
+            continue
+        open_ = True
+        s["attn"] = now - (s["since"] or 0) >= SETTLE
+        if s["attn"] and s["pid"]:
+            s["win"] = window_of(s["pid"], windows())
+    seen &= keys
+    for k in [k for k in checked if k not in keys]:
+        del checked[k]
+    return out, open_
+
+
 def _mtime(p):
     try:
         return os.stat(p).st_mtime_ns
@@ -570,6 +676,7 @@ def serve():
     last_out = None
     last_sig = None
     last_full = 0.0
+    raw, unseen = None, False
     while True:
         now = time.time()
         try:
@@ -577,16 +684,21 @@ def serve():
         except OSError:
             pass
         sig = trigger()
-        if sig != last_sig or now - last_full >= HEARTBEAT:
-            data = compute()
-            out = json.dumps(data)
-            key = render_key(data)
-            if key != last_out:
-                print(out, flush=True)
-                last_out = key
-                flush_cache()
+        rescan = sig != last_sig or now - last_full >= HEARTBEAT
+        if rescan:
+            raw = compute()
             last_sig = sig if sig == trigger() else None   # a write mid-scan rescans
             last_full = now
+        # Focus moves without touching any file we watch, so while something is
+        # unseen the scan we already have is re-judged every tick.
+        if rescan or unseen:
+            data, unseen = attend(raw)
+            key = render_key(data)
+            if key != last_out:
+                print(json.dumps(data), flush=True)
+                last_out = key
+                if rescan:
+                    flush_cache()
         time.sleep(TICK)
 
 
@@ -597,6 +709,6 @@ if "--serve" in sys.argv:
         pass
     sys.exit(0)
 
-data = compute()
+data, _ = attend(compute())
 flush_cache()
 print(json.dumps(data))
