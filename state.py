@@ -91,7 +91,10 @@ def status_of(info, pending, mtime, feed):
             # done, asking or dead, so going quiet is what they are supposed to
             # do -- and decaying them to idle after 90s took the signal away
             # from exactly the person who stepped out and came back.
-            if st not in ("idle", "done", "waiting", "error") and time.time() - ts > IDLE_AFTER:
+            # Background subagents report nothing to the parent's feed, so a
+            # parked main thread is quiet but not idle while any are out.
+            if (st not in ("idle", "done", "waiting", "error") and not feed.get("agents")
+                    and time.time() - ts > IDLE_AFTER):
                 return "idle", ts, "live"
             return st, feed.get("since", ts), "live"
     evt = info.get("evt")

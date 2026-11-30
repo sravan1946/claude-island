@@ -92,7 +92,10 @@ case $ev in
 	# drew both as the same flat 2px lane -- finishing made a session quieter,
 	# which is backwards. state.py turns done back into idle once the session's
 	# tab has had focus. Short turns skip it: you were most likely still there.
-	Stop)              if (( EPOCHSECONDS - turn >= ${CA_DONE_AFTER:-20} )); then st=done; else st=idle; fi ;;
+	# A turn that ends with background subagents still out is not finished: the
+	# main thread is parked until they report back and it runs again.
+	Stop)              if (( agents > 0 )); then st="awaiting agents"
+	                   elif (( EPOCHSECONDS - turn >= ${CA_DONE_AFTER:-20} )); then st=done; else st=idle; fi ;;
 	# A turn that ended on an API error is not idle. It looks identical to a
 	# finished turn from the transcript, which is exactly why it needs saying.
 	StopFailure)       st=error ;;

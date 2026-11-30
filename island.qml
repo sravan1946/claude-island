@@ -222,6 +222,7 @@ ShellRoot {
     // world, violet is the machine thinking, orange is you.
     readonly property color signal_: pal.signal_ // waiting on you
     readonly property color flow:    pal.flow    // producing: a tool, or text
+    readonly property color relay:   pal.relay   // parked, only its subagents are working
     readonly property color mull:    pal.mull    // waiting on the model
     readonly property color fault:   pal.fault   // the turn died on an API error
     readonly property color stall:   pal.stall   // parked on the usage limit
@@ -266,6 +267,7 @@ ShellRoot {
         if (st === "error")   return fault;
         if (st === "limit")   return stall;
         if (st === "done")    return finish;
+        if (st === "awaiting agents") return relay;
         if (st.indexOf("running") === 0 || st === "responding") return flow;
         if (st === "thinking" || st === "compacting" || st === "queued") return mull;
         return quiet;
@@ -274,7 +276,7 @@ ShellRoot {
     // shimmer -- a stalled lane that still looked alive would be a lie.
     function statusWorking(st) {
         return st.indexOf("running") === 0 || st === "responding"
-            || st === "thinking" || st === "compacting" || st === "queued";
+            || st === "awaiting agents" || st === "thinking" || st === "compacting" || st === "queued";
     }
     function shortModel(m) {
         if (!m) return "";
