@@ -29,10 +29,10 @@ FloatingWindow {
 
     component Heading: Text {
         Layout.fillWidth: true
-        Layout.topMargin: 18
-        Layout.bottomMargin: 2
+        Layout.topMargin: 20
+        Layout.bottomMargin: 4
         color: sw.isl.bright
-        font { family: sw.isl.sans; pixelSize: 12; weight: Font.DemiBold }
+        font { family: sw.isl.sans; pixelSize: 13; weight: Font.Medium }
     }
 
     component Note: Text {
@@ -40,55 +40,76 @@ FloatingWindow {
         Layout.bottomMargin: 6
         color: sw.isl.muted
         wrapMode: Text.Wrap
-        font { family: sw.isl.sans; pixelSize: 11 }
+        font { family: sw.isl.sans; pixelSize: 12 }
     }
 
     component Rule: Rectangle {
         Layout.fillWidth: true
         Layout.preferredHeight: 1
-        Layout.topMargin: 12
-        color: sw.isl.edge
+        Layout.topMargin: 16
+        color: Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.07)
     }
 
     // A row of mutually exclusive choices. Wide enough to read, never a dropdown
     // -- there are never more than a handful and hiding them behind a click is
     // how a settings window stops telling you what it can do.
-    component Seg: RowLayout {
+    component Seg: Rectangle {
         property var options: []        // [{ label, value }]
         property var current: null
         signal picked(var value)
         Layout.fillWidth: true
-        spacing: 6
-        Repeater {
-            model: options
-            delegate: Rectangle {
-                required property var modelData
-                readonly property bool on: modelData.value === current
-                Layout.fillWidth: true
-                implicitHeight: 30
-                radius: 7
-                color: on ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.16)
-                          : (ma.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent")
-                border.width: 1
-                border.color: on ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.5)
-                                 : sw.isl.edge
-                Behavior on color { ColorAnimation { duration: 110 } }
-                Behavior on border.color { ColorAnimation { duration: 110 } }
-                Text {
-                    anchors.centerIn: parent
-                    text: modelData.label
-                    color: on ? sw.isl.bright : sw.isl.text
-                    font { family: sw.isl.sans; pixelSize: 12
-                           weight: on ? Font.DemiBold : Font.Normal }
-                }
-                MouseArea {
-                    id: ma
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: picked(modelData.value)
+        implicitHeight: 32
+        radius: sw.isl.rControl
+        color: sw.isl.sunk
+        RowLayout {
+            anchors { fill: parent; margins: 3 }
+            spacing: 3
+            Repeater {
+                model: options
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property bool on: modelData.value === current
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: sw.isl.rControl - 2
+                    color: on ? Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.11)
+                              : (ma.containsMouse ? Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.04) : "transparent")
+                    Behavior on color { ColorAnimation { duration: 100 } }
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: on ? sw.isl.bright : sw.isl.muted
+                        font { family: sw.isl.sans; pixelSize: 12; weight: Font.Medium }
+                    }
+                    MouseArea {
+                        id: ma
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: picked(modelData.value)
+                    }
                 }
             }
+        }
+    }
+
+    // A selectable list row, the same shape as a session row on the island.
+    component Choice: Rectangle {
+        property bool on: false
+        property alias hovered: chm.containsMouse
+        signal chosen()
+        Layout.fillWidth: true
+        implicitHeight: 34
+        radius: sw.isl.rRow
+        color: on ? Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.09)
+                  : (chm.containsMouse ? Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.045) : "transparent")
+        Behavior on color { ColorAnimation { duration: 100 } }
+        MouseArea {
+            id: chm
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: parent.chosen()
         }
     }
 
@@ -116,7 +137,7 @@ FloatingWindow {
             Layout.fillWidth: true
             implicitHeight: 4
             radius: 2
-            color: sw.isl.edge
+            color: Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.10)
             Rectangle {
                 width: parent.width * Math.max(0, Math.min(1, (value - from) / (to - from)))
                 height: parent.height
@@ -126,12 +147,10 @@ FloatingWindow {
             Rectangle {
                 x: parent.width * Math.max(0, Math.min(1, (value - from) / (to - from))) - width / 2
                 anchors.verticalCenter: parent.verticalCenter
-                width: 12; height: 12; radius: 6
+                width: 14; height: 14; radius: 7
                 color: sw.isl.bright
-                border.width: 1
+                border.width: 3
                 border.color: sw.isl.base
-                scale: sma.pressed ? 1.2 : (sma.containsMouse ? 1.1 : 1.0)
-                Behavior on scale { NumberAnimation { duration: 110 } }
             }
             MouseArea {
                 id: sma
@@ -152,7 +171,7 @@ FloatingWindow {
             horizontalAlignment: Text.AlignRight
             text: (value === 0 && zeroLabel) ? zeroLabel : value + suffix
             color: sw.isl.muted
-            font { family: sw.isl.mono; pixelSize: 11 }
+            font { family: sw.isl.sans; pixelSize: 12; features: { "tnum": 1 } }
         }
     }
 
@@ -163,12 +182,12 @@ FloatingWindow {
         signal committed(string v)
         Layout.fillWidth: true
         implicitHeight: 30
-        radius: 7
-        color: Qt.rgba(0, 0, 0, 0.22)
+        radius: sw.isl.rControl
+        color: sw.isl.sunk
         border.width: 1
         border.color: inp.activeFocus
-            ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.55)
-            : sw.isl.edge
+            ? Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.35)
+            : Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, 0.07)
         Behavior on border.color { ColorAnimation { duration: 110 } }
         TextInput {
             id: inp
@@ -195,22 +214,19 @@ FloatingWindow {
 
     component Btn: Rectangle {
         property string label: ""
-        property color tint: sw.isl.muted
+        property color tint: sw.isl.bright
         signal clicked()
-        implicitWidth: bl.implicitWidth + 22
-        implicitHeight: 27
-        radius: 7
-        color: bm.containsMouse ? Qt.rgba(tint.r, tint.g, tint.b, 0.18)
-                                : Qt.rgba(tint.r, tint.g, tint.b, 0.08)
-        border.width: 1
-        border.color: Qt.rgba(tint.r, tint.g, tint.b, bm.containsMouse ? 0.6 : 0.3)
+        implicitWidth: bl.implicitWidth + 24
+        implicitHeight: 28
+        radius: sw.isl.rControl
+        color: Qt.rgba(sw.isl.bright.r, sw.isl.bright.g, sw.isl.bright.b, bm.containsMouse ? 0.13 : 0.07)
         Behavior on color { ColorAnimation { duration: 110 } }
         Text {
             id: bl
             anchors.centerIn: parent
             text: label
-            color: sw.isl.text
-            font { family: sw.isl.sans; pixelSize: 11; weight: Font.DemiBold }
+            color: tint
+            font { family: sw.isl.sans; pixelSize: 12; weight: Font.Medium }
         }
         MouseArea {
             id: bm
@@ -259,7 +275,7 @@ FloatingWindow {
                 Layout.fillWidth: true
                 text: "Settings"
                 color: sw.isl.bright
-                font { family: sw.isl.sans; pixelSize: 17; weight: Font.DemiBold }
+                font { family: sw.isl.sans; pixelSize: 18; weight: Font.DemiBold }
             }
             Text {
                 Layout.fillWidth: true
@@ -267,7 +283,7 @@ FloatingWindow {
                 text: "Changes are saved as you make them and take effect immediately."
                 color: sw.isl.muted
                 wrapMode: Text.Wrap
-                font { family: sw.isl.sans; pixelSize: 11 }
+                font { family: sw.isl.sans; pixelSize: 12 }
             }
 
             // ---------------------------------------------------------- theme
@@ -275,47 +291,37 @@ FloatingWindow {
 
             Repeater {
                 model: Themes.themeNames
-                delegate: Rectangle {
+                delegate: Choice {
                     required property var modelData
                     readonly property var preset: Themes.presets[modelData]
-                    readonly property bool on: modelData === sw.cfg.theme
-                    Layout.fillWidth: true
-                    implicitHeight: 38
-                    radius: 8
-                    color: on ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.13)
-                              : (tm.containsMouse ? Qt.rgba(1, 1, 1, 0.04) : "transparent")
-                    border.width: 1
-                    border.color: on ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.45)
-                                     : sw.isl.edge
-                    Behavior on color { ColorAnimation { duration: 110 } }
+                    on: modelData === sw.cfg.theme
+                    onChosen: sw.put("theme", modelData)
 
                     RowLayout {
                         anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
-                        spacing: 10
+                        spacing: 6
+                        Text {
+                            Layout.preferredWidth: 16
+                            text: parent.parent.on ? "✓" : ""
+                            color: sw.isl.bright
+                            font { family: sw.isl.sans; pixelSize: 12; weight: Font.Bold }
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: modelData
-                            color: on ? sw.isl.bright : sw.isl.text
-                            font { family: sw.isl.sans; pixelSize: 12
-                                   weight: on ? Font.DemiBold : Font.Normal }
+                            color: parent.parent.on ? sw.isl.bright : sw.isl.text
+                            font { family: sw.isl.sans; pixelSize: 13 }
                         }
                         // The palette itself is the label: the four hues the
-                        // bar actually spends, in the order you meet them.
+                        // island actually spends, as the status dots it draws.
                         Repeater {
                             model: ["flow", "mull", "signal_", "fault"]
                             delegate: Rectangle {
                                 required property var modelData
-                                width: 16; height: 7; radius: 2
+                                width: 10; height: 10; radius: 5
                                 color: preset[modelData]
                             }
                         }
-                    }
-                    MouseArea {
-                        id: tm
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: sw.put("theme", modelData)
                     }
                 }
             }
@@ -337,7 +343,7 @@ FloatingWindow {
                     spacing: 10
 
                     Rectangle {
-                        implicitWidth: 22; implicitHeight: 22; radius: 5
+                        implicitWidth: 20; implicitHeight: 20; radius: 10
                         color: sw.pal[modelData]
                         border.width: 1
                         border.color: Qt.rgba(1, 1, 1, 0.15)
@@ -345,8 +351,8 @@ FloatingWindow {
                     Text {
                         Layout.fillWidth: true
                         text: Themes.labels[modelData]
-                        color: overridden ? sw.isl.text : sw.isl.muted
-                        font { family: sw.isl.sans; pixelSize: 11 }
+                        color: overridden ? sw.isl.bright : sw.isl.text
+                        font { family: sw.isl.sans; pixelSize: 12 }
                     }
                     Field {
                         Layout.preferredWidth: 108
@@ -382,68 +388,61 @@ FloatingWindow {
             Heading { text: "Monitors" }
             Note { text: "The bar is drawn on every screen unless you narrow it here." }
 
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 30
-                radius: 7
-                readonly property bool on: sw.cfg.monitors === "all"
-                color: on ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.13)
-                          : "transparent"
-                border.width: 1
-                border.color: on ? Qt.rgba(sw.isl.signal_.r, sw.isl.signal_.g, sw.isl.signal_.b, 0.45)
-                                 : sw.isl.edge
-                Text {
-                    anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                    text: "All monitors"
-                    color: parent.on ? sw.isl.bright : sw.isl.text
-                    font { family: sw.isl.sans; pixelSize: 12 }
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: sw.put("monitors", "all")
+            Choice {
+                on: sw.cfg.monitors === "all"
+                onChosen: sw.put("monitors", "all")
+                RowLayout {
+                    anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
+                    spacing: 6
+                    Text {
+                        Layout.preferredWidth: 16
+                        text: parent.parent.on ? "✓" : ""
+                        color: sw.isl.bright
+                        font { family: sw.isl.sans; pixelSize: 12; weight: Font.Bold }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "All monitors"
+                        color: parent.parent.on ? sw.isl.bright : sw.isl.text
+                        font { family: sw.isl.sans; pixelSize: 13 }
+                    }
                 }
             }
 
             Repeater {
                 model: Quickshell.screens
-                delegate: Rectangle {
+                delegate: Choice {
                     required property var modelData
                     readonly property var list: sw.cfg.monitors === "all" ? [] : sw.cfg.monitors
-                    readonly property bool on: list.indexOf(modelData.name) >= 0
-                    Layout.fillWidth: true
-                    implicitHeight: 30
-                    radius: 7
-                    color: on ? Qt.rgba(sw.isl.flow.r, sw.isl.flow.g, sw.isl.flow.b, 0.13)
-                              : "transparent"
-                    border.width: 1
-                    border.color: on ? Qt.rgba(sw.isl.flow.r, sw.isl.flow.g, sw.isl.flow.b, 0.45)
-                                     : sw.isl.edge
+                    on: list.indexOf(modelData.name) >= 0
+                    onChosen: {
+                        const next = list.slice();
+                        const at = next.indexOf(modelData.name);
+                        if (at >= 0)
+                            next.splice(at, 1);
+                        else
+                            next.push(modelData.name);
+                        sw.put("monitors", next.length ? next : "all");
+                    }
                     RowLayout {
                         anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
+                        spacing: 6
+                        Text {
+                            Layout.preferredWidth: 16
+                            text: parent.parent.on ? "✓" : ""
+                            color: sw.isl.bright
+                            font { family: sw.isl.sans; pixelSize: 12; weight: Font.Bold }
+                        }
                         Text {
                             Layout.fillWidth: true
                             text: modelData.name
-                            color: on ? sw.isl.bright : sw.isl.text
-                            font { family: sw.isl.sans; pixelSize: 12 }
+                            color: parent.parent.on ? sw.isl.bright : sw.isl.text
+                            font { family: sw.isl.sans; pixelSize: 13 }
                         }
                         Text {
                             text: modelData.width + "×" + modelData.height
                             color: sw.isl.muted
-                            font { family: sw.isl.mono; pixelSize: 10 }
-                        }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            const next = list.slice();
-                            const at = next.indexOf(modelData.name);
-                            if (at >= 0)
-                                next.splice(at, 1);
-                            else
-                                next.push(modelData.name);
-                            sw.put("monitors", next.length ? next : "all");
+                            font { family: sw.isl.sans; pixelSize: 12 }
                         }
                     }
                 }
@@ -483,7 +482,7 @@ FloatingWindow {
             }
             Note {
                 Layout.topMargin: 2
-                text: "How long a permission prompt holds the panel open before folding back to the pulsing lane. Hovering cancels the countdown."
+                text: "How long a new prompt holds the panel open before it folds back to the bar. Hovering cancels the countdown."
             }
 
             Heading { text: "When you are already there" }
@@ -495,7 +494,7 @@ FloatingWindow {
             }
             Note {
                 Layout.topMargin: 2
-                text: "A prompt that arrives while you are looking at the session that raised it is already on your screen. The lane still turns warm; the panel stays shut and you answer in the terminal. Only a confident match counts \u2014 when the tab cannot be told apart, the island asks."
+                text: "A prompt that arrives while you are looking at the session that raised it is already on your screen. The lane still turns warm; the panel stays shut and you answer in the terminal. Only a confident match counts: when the tab cannot be told apart, the island asks."
             }
 
             Rule {}
@@ -528,7 +527,7 @@ FloatingWindow {
                     text: sw.isl.cfgPath.replace(Quickshell.env("HOME") || "", "~")
                     color: sw.isl.muted
                     elide: Text.ElideMiddle
-                    font { family: sw.isl.mono; pixelSize: 9 }
+                    font { family: sw.isl.sans; pixelSize: 11 }
                 }
                 Btn {
                     label: "Reset everything"

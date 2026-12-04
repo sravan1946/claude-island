@@ -1,27 +1,31 @@
 # claude-island
 
 A status bar for Claude Code sessions, for Hyprland and other wlroots
-compositors. Every live session gets a lane along the bottom edge of the screen;
-hover for detail, and answer permission prompts with a click instead of switching
+compositors. Every live session gets a lane in a thin bar along the bottom edge
+of the screen; hover and it opens into a panel, and answer permission prompts with a click instead of switching
 to the terminal that raised them.
 
 <img src="docs/bar.png" width="620" alt="Three lanes along the bottom edge: cyan, violet, and a flat dark one">
 
-Lane **height** says what is happening — 2px idle, 5px working, 8px blocked on
-you — so the bar reads out of the corner of your eye without relying on colour.
+Lane **height** says what is happening (a hairline idle, taller working, taller
+still blocked on you), so the bar reads out of the corner of your eye without relying on colour.
 Colour says which kind of working: cyan is a tool or text being produced, violet
 is the model thinking, orange means it wants you, red means the turn died. Above:
 one session running a tool, one thinking, one idle.
 
 <img src="docs/glow.png" width="620" alt="The third lane is now tall and orange, with a warm glow around it">
 
-When a session is blocked on you the lane stands up, turns orange and pulses.
-It is the only warm thing on the bar, so nothing else has to compete with it.
+When a session is blocked on you the lane stands up, turns orange and pulses,
+and a chip just above the bar names it ("Rate limiting for public API  wants you
+12s"); finished and failed sessions get one too. Click a chip to jump to it.
 
 <img src="docs/panel.png" width="700" alt="The expanded panel listing three sessions with titles, status, prompts and usage bars">
 
-Hover and it grows into a panel: the session title, what it is doing and for how
-long, the last thing you asked it, agent count, model, and your 5h/7d usage.
+Hover and it opens into a list in the Raycast mould: per session a status icon
+(ring idle, turning arc working, filled disc once it stopped), the title and
+folder, what it is doing in its status colour, the last thing you asked it, agent
+count, model and how long. The bar along the foot carries your 5h/7d usage and
+settings.
 
 <img src="docs/approve.png" width="700" alt="The panel showing a pending Bash command with a reason field and Deny/Allow buttons">
 
@@ -29,11 +33,13 @@ A permission prompt opens the panel on its own and shows the command with
 Allow/Deny and an optional reason back to Claude. The orange rule across the top
 is a five-second clock: when it runs out the panel folds back to the bar and the
 lane keeps pulsing until you deal with it. Hovering takes it off the clock.
+The pictures here predate the list redesign of the panel.
 
 **Click a lane** and the terminal running that session comes to the front —
 across workspaces, and into the right tab when your terminal will say which one
-it is. Hovering a row in the panel lifts it, marks it with its own lane colour,
-and prints where that session is working along the foot of the panel. **Right-click** anything, or click *settings* in the open panel, for
+it is. Hovering a row in the panel lifts it and prints where that session is
+working, and how long its last turn took, along the foot of the panel.
+**Right-click** anything, or click the gear in the open panel, for
 theme, colours, position, size and which monitors. The bar is drawn on every
 screen, and takes a wider panel on a wider one.
 
@@ -55,7 +61,7 @@ Optional, and everything works without them:
 | | |
 |---|---|
 | [claude-pulse](https://github.com/NoobyGains/claude-pulse) | the source of the 5h/7d usage row. Without it that row is simply absent — the island will not poll the usage API itself, because a status bar has no business holding an OAuth token. Point `CA_USAGE_CACHE` at any JSON file of the same shape to use something else. |
-| Cantarell, JetBrainsMono Nerd Font | the two faces. Qt substitutes if you do not have them; `CA_FONT_SANS` / `CA_FONT_MONO` to choose your own. |
+| Inter (else Noto Sans), JetBrainsMono Nerd Font | the two faces; mono is only for commands and code. Qt substitutes if you do not have them; `CA_FONT_SANS` / `CA_FONT_MONO` to choose your own. |
 
 ## Install
 
@@ -95,6 +101,16 @@ What it cannot answer still says so rather than pretending: see
 **[Two kinds of waiting](#two-kinds-of-waiting)**. What it does not bother
 answering, because you are already sitting in front of the terminal that asked,
 is **[The prompt you are already looking at](#the-prompt-you-are-already-looking-at)**.
+
+Two prompts are not yes/no. A **question** (`AskUserQuestion`) shows each of
+its choices, plus a line to type your own, and goes back as an answer. A
+**plan** (`ExitPlanMode`) shows in full, scrollable; Allow leaves plan mode with
+edits still asking, and the reason box becomes what to change on a Deny.
+
+**Always** appears only when Claude Code itself suggests a rule for the call, and
+the line above the buttons says what it is — `allow Bash(npm test:*) in this
+project, local` — before you press it. The island hands Claude Code's own
+suggestion back; it never makes up a rule of its own.
 
 Nothing is ever approved on your behalf. Any error, timeout, bad payload or
 stopped daemon leaves the normal permission flow exactly as it was.
@@ -157,7 +173,7 @@ The rest are environment variables on the service or the hooks:
 | `CA_TIMEOUT`    | 300  | seconds `approve.sh` waits for a click before deferring |
 | `CA_TICK`       | 0.25 | seconds between change checks in the state feed |
 | `CA_HEARTBEAT`  | 10   | seconds between full rescans, for process liveness |
-| `CA_FONT_SANS`  | Cantarell | face for titles and prose, when the config does not say |
+| `CA_FONT_SANS`  | Inter, else Noto Sans | face for titles and prose, when the config does not say |
 | `CA_FONT_MONO`  | JetBrainsMono Nerd Font | face for status, timers, paths |
 | `CA_USAGE_CACHE`| `~/.cache/claude-status/cache.json` | where to read usage limits from |
 | `CA_DEBUG`      | unset | `focus.sh` and `focused.sh` log what they walked to `focus.log` |

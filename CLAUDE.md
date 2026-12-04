@@ -33,6 +33,13 @@ journal should be silent in normal use.
   fires only when Claude Code is about to ask, and matches no tool name. The
   decision is an object — `decision:{behavior:"allow"}` — and a bare string is
   ignored in silence.
+- **A question and a plan need `updatedInput`.** For `AskUserQuestion` and
+  `ExitPlanMode` a bare allow is dropped and the prompt stays up — Allow on a
+  plan was a dead button for months. A question goes back as
+  `updatedInput: tool_input + {answers: {<question text>: <label>}}`, still on
+  `PermissionRequest`. "Always" returns `permission_suggestions` untouched:
+  rules invented here (first word of a command, a whole tool) are how the
+  other islands approve `rm -rf ~` after one `rm -rf build`.
 - **`approve.sh` must never approve on its own.** Any error, timeout, missing
   daemon or bad payload exits 0 with no output, which leaves the prompt alone.
 - **A new `FileView` per write.** Reassigning `path` on a live one retargets it

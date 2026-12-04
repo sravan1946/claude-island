@@ -265,6 +265,8 @@ def reset_delta(iso):
     if secs <= 0:
         return "now"
     h, m = divmod(secs // 60, 60)
+    if h >= 24:
+        return f"{h // 24}d {h % 24}h"
     return f"{h}h {m}m" if h else f"{m}m"
 
 
